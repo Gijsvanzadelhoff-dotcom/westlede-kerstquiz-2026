@@ -41,6 +41,11 @@ create table if not exists public.quiz_teams (
 create unique index if not exists quiz_teams_room_name_unique
   on public.quiz_teams (room_id, lower(name));
 
+create table if not exists public.quiz_team_secrets (
+  team_id uuid primary key references public.quiz_teams(id) on delete cascade,
+  team_token text not null
+);
+
 create table if not exists public.quiz_submissions (
   id uuid primary key default gen_random_uuid(),
   room_id uuid not null references public.quiz_rooms(id) on delete cascade,
@@ -58,6 +63,7 @@ alter table public.quiz_rooms enable row level security;
 alter table public.quiz_room_secrets enable row level security;
 alter table public.quiz_questions enable row level security;
 alter table public.quiz_teams enable row level security;
+alter table public.quiz_team_secrets enable row level security;
 alter table public.quiz_submissions enable row level security;
 
 drop policy if exists "Public can read quiz rooms" on public.quiz_rooms;
@@ -69,6 +75,7 @@ create policy "Public can read quiz teams" on public.quiz_teams
   for select to anon, authenticated using (true);
 
 revoke all on public.quiz_room_secrets from anon, authenticated;
+revoke all on public.quiz_team_secrets from anon, authenticated;
 revoke all on public.quiz_questions from anon, authenticated;
 revoke all on public.quiz_submissions from anon, authenticated;
 revoke insert, update, delete on public.quiz_rooms from anon, authenticated;
@@ -150,6 +157,7 @@ as $$
 declare
   v_room public.quiz_rooms%rowtype;
   v_team public.quiz_teams%rowtype;
+  v_team_token text;
 begin
   select * into v_room from public.quiz_rooms where code = upper(trim(p_code));
   if not found then raise exception 'Deze quizcode bestaat niet.'; end if;
@@ -162,7 +170,10 @@ begin
   values (v_room.id, trim(p_team_name))
   returning * into v_team;
 
-  return jsonb_build_object('team_id', v_team.id, 'team_name', v_team.name, 'room_id', v_room.id);
+  v_team_token := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
+  insert into public.quiz_team_secrets (team_id, team_token) values (v_team.id, v_team_token);
+
+  return jsonb_build_object('team_id', v_team.id, 'team_name', v_team.name, 'team_token', v_team_token, 'room_id', v_room.id);
 exception
   when unique_violation then
     raise exception 'Deze teamnaam is al in gebruik. Kies een andere naam.';
@@ -285,7 +296,7 @@ begin
 end;
 $$;
 
-create or replace function public.submit_quiz_answer(p_code text, p_team_id uuid, p_answer_index integer)
+create or replace function public.submit_quiz_answer(p_code text, p_team_id uuid, p_team_token text, p_answer_index integer)
 returns jsonb
 language plpgsql
 security definer
@@ -300,8 +311,10 @@ begin
   select * into v_room from public.quiz_rooms where code = upper(trim(p_code));
   if not found or v_room.status <> 'running' then raise exception 'Er is momenteel geen actieve vraag.'; end if;
 
-  if not exists (select 1 from public.quiz_teams where id = p_team_id and room_id = v_room.id) then
-    raise exception 'Team hoort niet bij deze quiz.';
+  if not exists (select 1 from public.quiz_teams t
+    join public.quiz_team_secrets s on s.team_id = t.id
+    where t.id = p_team_id and t.room_id = v_room.id and s.team_token = p_team_token) then
+    raise exception 'Geen geldige teamtoegang.';
   end if;
 
   select * into v_q from public.quiz_questions
@@ -392,7 +405,7 @@ revoke all on function public.join_quiz_room(text, text) from public;
 revoke all on function public.get_quiz_state(text) from public;
 revoke all on function public.get_host_state(text, text) from public;
 revoke all on function public.advance_quiz(text, text) from public;
-revoke all on function public.submit_quiz_answer(text, uuid, integer) from public;
+revoke all on function public.submit_quiz_answer(text, uuid, text, integer) from public;
 revoke all on function public.update_quiz_question(text, text, integer, text, jsonb, integer, integer) from public;
 revoke all on function public.reset_quiz(text, text) from public;
 
@@ -401,7 +414,7 @@ grant execute on function public.join_quiz_room(text, text) to anon, authenticat
 grant execute on function public.get_quiz_state(text) to anon, authenticated;
 grant execute on function public.get_host_state(text, text) to anon, authenticated;
 grant execute on function public.advance_quiz(text, text) to anon, authenticated;
-grant execute on function public.submit_quiz_answer(text, uuid, integer) to anon, authenticated;
+grant execute on function public.submit_quiz_answer(text, uuid, text, integer) to anon, authenticated;
 grant execute on function public.update_quiz_question(text, text, integer, text, jsonb, integer, integer) to anon, authenticated;
 grant execute on function public.reset_quiz(text, text) to anon, authenticated;
 
