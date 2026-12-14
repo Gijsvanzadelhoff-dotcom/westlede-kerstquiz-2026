@@ -11,6 +11,7 @@ let teamId = guest && code ? localStorage.getItem('westlede-team:' + code) || ''
 let teamToken = guest && code ? localStorage.getItem('westlede-team-token:' + code) || '' : '';
 let teamName = guest && code ? localStorage.getItem('westlede-teamname:' + code) || '' : '';
 let roomId = '', roomState = null, hostPayload = null, tab = 'show', editing = 0;
+let checkpointShown = false;
 let working = false, refreshBusy = false, channel = null, subscribedRoom = '';
 let questions = QUIZ.questions.map(q => ({prompt:q.question, options:q.answers.slice(), key:String(q.correctAnswer), timeLimit:q.timeLimit}));
 
@@ -183,7 +184,7 @@ function render(force=false) {
   if (tab === 'edit' && hostReady) { renderEdit(); return; }
   if (tab === 'results' || roomState.status === 'finished') { renderResults(); return; }
   if (roomState.status === 'lobby' || currentIndex() < 0) { renderLobby(); return; }
-  if (!guest && localStorage.getItem('westlede-standings-at:' + code) === String(currentIndex() + 1)) {
+  if (!guest && checkpointShown) {
     renderCheckpoint();
     return;
   }
@@ -268,24 +269,27 @@ async function joinRoom(name) {
 async function advance() {
   if (working) return;
   const questionNumber = currentIndex() + 1;
-  const checkpointKey = 'westlede-standings-at:' + code;
-  const checkpoint = localStorage.getItem(checkpointKey);
   if (questionNumber > 0 && questionNumber % 10 === 0 &&
-      questionNumber < Number(roomState?.question_count) && checkpoint !== String(questionNumber)) {
-    localStorage.setItem(checkpointKey, String(questionNumber));
+      questionNumber < Number(roomState?.question_count) && !checkpointShown) {
+    checkpointShown = true;
     msg('');
     render(true);
     window.scrollTo(0, 0);
     return;
   }
-  if (checkpoint === String(questionNumber)) localStorage.removeItem(checkpointKey);
+  const wasCheckpoint = checkpointShown;
+  checkpointShown = false;
   working = true; msg('Volgende vraag wordt geopend…');
   try {
     await rpc('advance_quiz', {p_code:code, p_host_token:hostToken});
     tab = 'show';
     await refreshRoom();
     window.scrollTo(0, 0);
-  } catch (error) { msg(error.message || 'De volgende vraag kon niet worden geopend.'); }
+  } catch (error) {
+    checkpointShown = wasCheckpoint;
+    render(true);
+    msg(error.message || 'De volgende vraag kon niet worden geopend.');
+  }
   finally { working = false; }
 }
 async function restartQuiz() {
@@ -294,7 +298,7 @@ async function restartQuiz() {
   working = true;
   try {
     await rpc('reset_quiz', {p_code:code, p_host_token:hostToken});
-    localStorage.removeItem('westlede-standings-at:' + code);
+    checkpointShown = false;
     tab = 'show';
     await refreshRoom();
   } catch (error) { msg(error.message || 'Opnieuw starten is niet gelukt.'); }
