@@ -103,6 +103,16 @@ function renderResults() {
       '</strong></li>').join('') + '</ol>' +
     (list.length ? '' : '<p>Er zijn nog geen teams aangemeld.</p>') + grove, 'standings');
 }
+function renderCheckpoint() {
+  const number = currentIndex() + 1;
+  const list = ranking();
+  set('<p class="gold">TUSSENSTAND</p><h2>Na ' + number + ' vragen</h2><ol class="ranking">' +
+    list.map(t => '<li><span>' + esc(t.name) + '</span><strong>' +
+      Number(t.score || 0) + (Number(t.score || 0) === 1 ? ' punt' : ' punten') +
+      '</strong></li>').join('') + '</ol>' +
+    (list.length ? '' : '<p>Er zijn nog geen teams aangemeld.</p>') +
+    '<button id="next">Verder met vraag ' + (number + 1) + '</button>' + grove, 'standings');
+}
 function renderEdit() {
   const q = questions[editing];
   if (!q) { set('<p>Vraag niet gevonden.</p>'); return; }
@@ -135,7 +145,8 @@ function renderQuestion() {
       ' / ' + roomState.question_count + '</p><h2>' + esc(q.prompt) + '</h2>' +
       choices(q.options, true) + '<div class="controls"><p id="count">' + countLabel() +
       '</p><button id="next">' + (step + 1 >= roomState.question_count ?
-      'Toon het klassement' : 'Volgende vraag') + '</button></div>' + grove,
+      'Toon het klassement' : ((step + 1) % 10 === 0 ?
+      'Toon tussenstand' : 'Volgende vraag')) + '</button></div>' + grove,
       'question presenter');
   }
 }
@@ -172,6 +183,10 @@ function render(force=false) {
   if (tab === 'edit' && hostReady) { renderEdit(); return; }
   if (tab === 'results' || roomState.status === 'finished') { renderResults(); return; }
   if (roomState.status === 'lobby' || currentIndex() < 0) { renderLobby(); return; }
+  if (!guest && localStorage.getItem('westlede-standings-at:' + code) === String(currentIndex() + 1)) {
+    renderCheckpoint();
+    return;
+  }
   renderQuestion();
 }
 function navigate(nextTab) { tab = nextTab; msg(''); render(true); window.scrollTo(0, 0); }
@@ -252,6 +267,18 @@ async function joinRoom(name) {
 }
 async function advance() {
   if (working) return;
+  const questionNumber = currentIndex() + 1;
+  const checkpointKey = 'westlede-standings-at:' + code;
+  const checkpoint = localStorage.getItem(checkpointKey);
+  if (questionNumber > 0 && questionNumber % 10 === 0 &&
+      questionNumber < Number(roomState?.question_count) && checkpoint !== String(questionNumber)) {
+    localStorage.setItem(checkpointKey, String(questionNumber));
+    msg('');
+    render(true);
+    window.scrollTo(0, 0);
+    return;
+  }
+  if (checkpoint === String(questionNumber)) localStorage.removeItem(checkpointKey);
   working = true; msg('Volgende vraag wordt geopend…');
   try {
     await rpc('advance_quiz', {p_code:code, p_host_token:hostToken});
@@ -267,6 +294,7 @@ async function restartQuiz() {
   working = true;
   try {
     await rpc('reset_quiz', {p_code:code, p_host_token:hostToken});
+    localStorage.removeItem('westlede-standings-at:' + code);
     tab = 'show';
     await refreshRoom();
   } catch (error) { msg(error.message || 'Opnieuw starten is niet gelukt.'); }
