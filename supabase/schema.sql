@@ -96,9 +96,8 @@ begin
     raise exception 'Een quiz moet tussen 1 en 100 vragen bevatten.';
   end if;
 
-  for v_code in
-    select upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 6))
   loop
+    v_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 6));
     exit when not exists (select 1 from public.quiz_rooms where code = v_code);
   end loop;
 
