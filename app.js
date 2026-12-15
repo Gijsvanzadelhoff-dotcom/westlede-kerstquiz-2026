@@ -224,6 +224,16 @@ async function refreshRoom(silent=false) {
     if (guest) {
       roomState = await rpc('get_quiz_state', {p_code:code});
       hostPayload = null;
+      // A host reset removes teams. Clear stale credentials on participant
+      // devices so they can register again in the new lobby.
+      if (teamId && !(roomState?.teams || []).some(team => team.id === teamId)) {
+        localStorage.removeItem('westlede-team:' + code);
+        localStorage.removeItem('westlede-team-token:' + code);
+        localStorage.removeItem('westlede-teamname:' + code);
+        teamId = '';
+        teamToken = '';
+        teamName = '';
+      }
     } else {
       hostPayload = await rpc('get_host_state', {p_code:code, p_host_token:hostToken});
       roomState = hostPayload?.state || null;
