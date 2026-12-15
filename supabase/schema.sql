@@ -382,22 +382,24 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public, pg_temp
-as $$
+as $
 declare
   v_room public.quiz_rooms%rowtype;
 begin
-  select * into v_room from public.quiz_rooms where code = upper(trim(p_code));
+  select * into v_room from public.quiz_rooms where code = upper(trim(p_code)) for update;
   if not found or not exists (
     select 1 from public.quiz_room_secrets s
     where s.room_id = v_room.id and s.host_token = p_host_token
   ) then raise exception 'Geen geldige quizmastertoegang.'; end if;
 
+  -- Clear all answers and teams; team secrets are removed by ON DELETE CASCADE.
   delete from public.quiz_submissions where room_id = v_room.id;
-  update public.quiz_teams set score = 0, last_answered_question = -1 where room_id = v_room.id;
+  delete from public.quiz_teams where room_id = v_room.id;
+
   update public.quiz_rooms set status = 'lobby', question_index = -1 where id = v_room.id;
   return public.get_quiz_state(p_code);
 end;
-$$;
+$;
 
 -- Add a new question to an existing quiz (only while the room is still in the lobby).
 create or replace function public.append_quiz_question(
