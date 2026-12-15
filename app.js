@@ -11,6 +11,7 @@ let teamId = guest && code ? localStorage.getItem('westlede-team:' + code) || ''
 let teamToken = guest && code ? localStorage.getItem('westlede-team-token:' + code) || '' : '';
 let teamName = guest && code ? localStorage.getItem('westlede-teamname:' + code) || '' : '';
 let roomId = '', roomState = null, hostPayload = null, tab = 'show', editing = 0;
+let newQuestionMode = false;
 let checkpointShown = false;
 let working = false, refreshBusy = false, channel = null, subscribedRoom = '';
 let questions = QUIZ.questions.map(q => ({prompt:q.question, options:q.answers.slice(), key:String(q.correctAnswer), timeLimit:q.timeLimit}));
@@ -115,9 +116,23 @@ function renderCheckpoint() {
     '<button id="next">Verder met vraag ' + (number + 1) + '</button>' + grove, 'standings');
 }
 function renderEdit() {
+  const canAdd = roomState?.status === 'lobby' && currentIndex() < 0;
+  if (newQuestionMode) {
+    set('<h2>Nieuwe vraag toevoegen</h2><p>Je kunt 2 tot 6 antwoordmogelijkheden invullen. De vraag wordt achteraan toegevoegd.</p>' +
+      '<form id="edit"><label>Vraagtekst<textarea name="prompt" required></textarea></label>' +
+      '<label>Antwoordopties (één per regel)<textarea name="options" rows="4" required></textarea></label>' +
+      '<label>Nummer juiste antwoord<input name="key" type="number" min="1" max="6" value="1" required></label>' +
+      '<label>Tijdslimiet in seconden<input name="timeLimit" type="number" min="5" max="180" value="20" required></label>' +
+      '<button>Vraag toevoegen</button> <button type="button" class="alt" id="cancel-add">Annuleren</button></form>', 'edit');
+    return;
+  }
   const q = questions[editing];
   if (!q) { set('<p>Vraag niet gevonden.</p>'); return; }
-  set('<h2>Vragen bewerken</h2><label>Vraag<select id="pick">' +
+  set('<h2>Vragen beheren</h2>' +
+    (canAdd && questions.length < 100 ? '<button type="button" id="add-question">+ Vraag toevoegen</button>' :
+      (canAdd ? '<p>Het maximum van 100 vragen is bereikt.</p>' : '')) +
+    (!canAdd ? '<p>Nieuwe vragen toevoegen kan alleen voordat de quiz is gestart.</p>' : '') +
+    '<label>Vraag<select id="pick">' +
     questions.map((item, i) => '<option value="' + i + '" ' + (i === editing ? 'selected' : '') +
       '>' + (i + 1) + '. ' + esc(item.prompt) + '</option>').join('') +
     '</select></label><form id="edit"><label>Vraagtekst<textarea name="prompt" required>' +
@@ -190,7 +205,7 @@ function render(force=false) {
   }
   renderQuestion();
 }
-function navigate(nextTab) { tab = nextTab; msg(''); render(true); window.scrollTo(0, 0); }
+function navigate(nextTab) { if (nextTab !== 'edit') newQuestionMode = false; tab = nextTab; msg(''); render(true); window.scrollTo(0, 0); }
 
 async function setupRealtime() {
   if (!roomId || subscribedRoom === roomId) return;
@@ -327,14 +342,29 @@ async function saveQuestion(form) {
   }
   working = true;
   try {
-    hostPayload = await rpc('update_quiz_question', {
-      p_code:code, p_host_token:hostToken, p_position:editing,
-      p_prompt:prompt, p_options:options, p_correct_answer:key, p_time_limit:timeLimit
-    });
-    questions = hostPayload.questions.map(q => ({prompt:q.prompt, options:q.options, key:String(q.correct_answer), timeLimit:q.time_limit}));
-    tab = 'review';
-    render(true);
-    msg('Vraag opgeslagen.');
+    if (newQuestionMode) {
+      hostPayload = await rpc('append_quiz_question', {
+        p_code:code, p_host_token:hostToken,
+        p_prompt:prompt, p_options:options, p_correct_answer:key, p_time_limit:timeLimit
+      });
+      roomState = hostPayload.state || roomState;
+      questions = hostPayload.questions.map(q => ({prompt:q.prompt, options:q.options, key:String(q.correct_answer), timeLimit:q.time_limit}));
+      editing = questions.length - 1;
+      newQuestionMode = false;
+      tab = 'edit';
+      render(true);
+      msg('Nieuwe vraag toegevoegd.');
+    } else {
+      hostPayload = await rpc('update_quiz_question', {
+        p_code:code, p_host_token:hostToken, p_position:editing,
+        p_prompt:prompt, p_options:options, p_correct_answer:key, p_time_limit:timeLimit
+      });
+      roomState = hostPayload.state || roomState;
+      questions = hostPayload.questions.map(q => ({prompt:q.prompt, options:q.options, key:String(q.correct_answer), timeLimit:q.time_limit}));
+      tab = 'review';
+      render(true);
+      msg('Vraag opgeslagen.');
+    }
   } catch (error) { msg(error.message || 'De vraag kon niet worden opgeslagen.'); }
   finally { working = false; }
 }
@@ -353,6 +383,8 @@ document.addEventListener('click', async event => {
   if (button.id === 'next') { await advance(); return; }
   if (button.id === 'restart') { await restartQuiz(); return; }
   if (button.id === 'copy-link') { copyJoinLink(); return; }
+  if (button.id === 'add-question') { newQuestionMode = true; msg(''); renderEdit(); return; }
+  if (button.id === 'cancel-add') { newQuestionMode = false; renderEdit(); return; }
   if (button.dataset.value && guest) { await sendAnswer(button.dataset.value); return; }
   if (button.dataset.fill !== undefined) { editing = Number(button.dataset.fill); navigate('edit'); return; }
 });
