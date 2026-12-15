@@ -234,7 +234,9 @@ async function refreshRoom(silent=false) {
     if (!roomState) throw new Error('Deze quizcode bestaat niet meer.');
     roomId = roomState.room_id;
     await setupRealtime();
-    render(true);
+    // Do not rebuild the editor while the host is typing; periodic polling
+    // and Realtime updates would otherwise erase unsaved form input.
+    if (!( !guest && tab === 'edit' && $('edit'))) render(true);
   } catch (error) {
     if (!silent) {
       msg(error.message || 'Er ging iets mis bij het laden van de quiz.');
